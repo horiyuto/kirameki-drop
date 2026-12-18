@@ -242,7 +242,7 @@ let save=loadSave();
 function store(){try{localStorage.setItem(SAVE_KEY,JSON.stringify(save))}catch(e){}}
 
 /* ---------- audio ---------- */
-const AU={ctx:null};
+const AU={ctx:null,mode:'menu'};
 const mtof=m=>440*Math.pow(2,(m-69)/12);
 function audio(){
   if(!AU.ctx){
@@ -250,12 +250,12 @@ function audio(){
     const c=AU.ctx=new C();
     AU.master=c.createGain();AU.master.gain.value=save.muted?0:.9;
     const comp=c.createDynamicsCompressor();AU.master.connect(comp).connect(c.destination);
-    AU.music=c.createGain();AU.music.gain.value=.32;AU.music.connect(AU.master);
     AU.sfx=c.createGain();AU.sfx.gain.value=.8;AU.sfx.connect(AU.master);
     const len=c.sampleRate*.5,b=c.createBuffer(1,len,c.sampleRate),d=b.getChannelData(0);
     for(let i=0;i<len;i++)d[i]=Math.random()*2-1;AU.noise=b;
-    AU.step=0;AU.next=c.currentTime+.15;AU.mode='menu';
-    setInterval(schedule,60);
+    initMusic(c);
+    setMusic(AU.mode);
+    setInterval(()=>{if(c.state==='running')schedule()},60);
   }
   if(AU.ctx.state==='suspended'&&!document.hidden)AU.ctx.resume();
   return AU.ctx;
@@ -297,26 +297,219 @@ const SE={
   lose(){if(!AU.ctx)return;const t=this.now();[67,63,60,55].forEach((m,i)=>tone(mtof(m),t+i*.22,.5,{type:'triangle',vol:.13}))},
   tick(){if(!AU.ctx)return;tone(2000,this.now(),.03,{type:'square',vol:.03})}
 };
-const SONGS={
-  menu:{bpm:96,prog:[[57,60,64],[53,57,60],[48,52,55],[55,59,62]],mel:[76,null,79,null,77,76,74,null,72,null,74,76,null,null,72,null,69,null,72,null,74,null,76,null,74,null,72,null,71,null,null,null]},
-  battle:{bpm:132,prog:[[57,60,64],[53,57,60],[55,59,62],[52,56,59]],mel:[69,72,76,null,74,72,74,76,77,null,76,74,72,null,69,null,72,74,76,null,79,null,77,76,74,null,71,null,68,71,74,null]},
-  boss:{bpm:150,prog:[[50,53,57],[46,50,53],[48,52,55],[49,52,57]],mel:[74,null,77,74,81,null,79,77,76,null,74,72,74,null,null,null,77,null,79,81,82,null,81,79,77,null,76,null,73,null,76,null]}
+
+/* ---------- BGM（音名:長さ、1ステップは16分音符） ---------- */
+// ベースのルートと、パッドの転回形（MIDI ノート番号）
+const CHORDS={
+  Am:[45,57,60,64],F:[41,57,60,65],C:[36,55,60,64],G:[43,55,59,62],
+  E:[40,56,59,64],Em:[40,55,59,64],Dm:[38,57,62,65],Esus4:[40,57,59,64],
+  Bb:[46,58,62,65],A:[45,57,61,64],Gm:[43,55,58,62]
 };
-function schedule(){
-  const c=AU.ctx;if(!c||c.state!=='running')return;
-  const song=SONGS[AU.mode];if(!song){AU.next=c.currentTime+.1;return}
-  const st=60/song.bpm/2;
-  if(AU.next<c.currentTime-.2)AU.next=c.currentTime+.05;
-  while(AU.next<c.currentTime+.25){
-    const i=AU.step,t=AU.next,s=i%8,ch=song.prog[Math.floor(i/8)%4];
-    if(s===0||s===3||s===6)tone(mtof(ch[0]-24),t,st*2.2,{type:'triangle',vol:.32,bus:AU.music});
-    tone(mtof(ch[s%3]+12),t,st*.9,{type:'sine',vol:.06,bus:AU.music});
-    const m=song.mel[i%32];if(m)tone(mtof(m),t,st*1.7,{type:'square',vol:.045,bus:AU.music,a:.01});
-    if(AU.mode!=='menu'){if(s%2===1)noise(t,.04,.05,9000,AU.music,4);if(s===0||s===4)tone(110,t,.12,{type:'sine',vol:.35,to:40,bus:AU.music})}
-    AU.step++;AU.next+=st;
+const fastArp=[0,1,2,3,4,3,2,1,0,1,2,3,5,4,3,2];
+const SONGS={
+  menu:compose({
+    bpm:96,chords:'Am F C G  Am F C G  F G Em Am  Dm G Esus4 E',
+    lead:[
+      'E5:4 A5:4 G5:2 E5:2 C5:4','D5:2 C5:2 A4:4 C5:8',
+      'E5:4 G5:4 E5:2 D5:2 C5:4','D5:6 B4:2 G4:8',
+      'E5:4 A5:4 B5:2 C6:2 B5:4','A5:4 G5:2 F5:2 E5:4 C5:4',
+      'D5:2 E5:2 G5:6 A5:2 G5:4','G5:4 F5:2 E5:2 D5:8',
+      'C6:6 A5:2 F5:4 A5:4','B5:6 G5:2 D5:4 G5:4',
+      'G5:6 E5:2 B4:4 E5:4','A5:4 E5:4 C5:2 B4:2 A4:4',
+      'F5:4 A5:4 D6:4 C6:4','B5:6 A5:2 G5:4 F5:4',
+      'E5:4 A5:4 B5:8','G#5:8 r:4 B4:4'
+    ],
+    bass:[[0,6,0],[6,2,0],[8,4,12],[12,4,7]],arp:[0,1,2,3,2,1,0,1],up:12
+  }),
+  battle:compose({
+    bpm:132,chords:'Am F G E  Am F G E  F G Em Am  F G E E  Dm Em F G  Dm Em F E',
+    lead:[
+      'A4:2 C5:2 E5:4 D5:2 E5:2 A5:4','G5:2 F5:2 E5:2 D5:2 C5:4 A4:4',
+      'B4:2 D5:2 G5:4 F5:2 G5:2 B5:4','G#5:6 E5:2 B4:4 G#4:4',
+      'A4:2 C5:2 E5:4 D5:2 E5:2 A5:2 B5:2','C6:4 B5:2 A5:2 G5:2 F5:2 E5:2 F5:2',
+      'G5:4 D5:2 G5:2 B5:4 A5:2 G5:2','E5:4 G#5:4 B5:8',
+      'C6:8 A5:4 F5:4','D6:8 B5:4 G5:4',
+      'B5:8 G5:4 E5:4','C6:6 B5:2 A5:8',
+      'A5:4 G5:2 F5:2 E5:4 F5:4','G5:4 F5:2 E5:2 D5:4 B4:4',
+      'E5:2 F5:2 G#5:4 B5:4 D6:4','G#5:4 B5:4 E6:8',
+      'D5:2 F5:2 A5:2 F5:2 D6:4 A5:4','E5:2 G5:2 B5:2 G5:2 E6:4 B5:4',
+      'F5:2 A5:2 C6:2 A5:2 C6:4 A5:2 F5:2','G5:2 B5:2 D6:2 B5:2 G5:4 D5:4',
+      'D5:2 F5:2 A5:2 F5:2 D6:4 A5:4','E5:2 G5:2 B5:2 G5:2 E6:4 B5:4',
+      'C6:4 A5:4 F5:2 G5:2 A5:4','G#5:4 E5:4 B4:4 G#4:4'
+    ],
+    bass:[0,0,12,0,0,12,0,12].map((off,i)=>[i*2,2,off]),arp:fastArp,drums:'battle'
+  }),
+  boss:compose({
+    bpm:150,chords:'Dm Bb C A  Dm Bb C A  Gm Dm A Dm  Gm Bb A A  Bb C Dm Dm  Bb C A A',
+    lead:[
+      'D5:4 A5:4 F5:2 E5:2 D5:4','F5:4 D5:2 F5:2 Bb5:8',
+      'A5:2 G5:2 E5:4 G5:4 C6:4','C#6:6 A5:2 E5:4 C#5:4',
+      'D6:4 A5:4 F5:2 G5:2 A5:4','Bb5:4 A5:2 G5:2 F5:4 D5:4',
+      'E5:2 F5:2 G5:4 C6:4 Bb5:2 G5:2','A5:6 G5:2 E5:4 C#5:4',
+      'G5:8 Bb5:4 D6:4','A5:8 F5:4 D5:4',
+      'E5:4 A5:4 C#6:8','D6:8 A5:4 F5:4',
+      'Bb5:6 A5:2 G5:4 D5:4','F5:6 G5:2 Bb5:4 D6:4',
+      'C#6:4 B5:2 A5:2 G5:2 F5:2 E5:4','E5:2 F5:2 G5:2 A5:2 C#6:8',
+      'D6:4 C6:2 Bb5:2 F5:8','E5:4 G5:4 C6:8',
+      'A5:2 G5:2 F5:2 E5:2 D5:4 A5:4','D6:8 C6:4 A5:4',
+      'Bb5:4 A5:4 F5:4 D5:4','E5:4 G5:4 C6:4 E6:4',
+      'C#6:8 A5:4 E5:4','C#5:4 E5:4 A5:4 C#5:4'
+    ],
+    bass:[0,4,8,12].flatMap(i=>[[i,2,i===12?12:0],[i+2,1,0],[i+3,1,0]]),arp:fastArp,drums:'boss'
+  })
+};
+function compose({bpm,chords,lead,bass,arp,up=0,drums}){
+  const steps=Array.from({length:lead.length*16},()=>[]);
+  const pitch={C:0,D:2,E:4,F:5,G:7,A:9,B:11};
+  chords.split(/\s+/).forEach((sym,bar)=>{
+    const [root,...pad]=CHORDS[sym],start=bar*16;
+    let pos=start;
+    for(const token of lead[bar].split(' ')){
+      const [name,len]=token.split(':');
+      if(name!=='r'){
+        const note=12*(Number(name.slice(-1))+1)+pitch[name[0]]+(name[1]==='#'?1:name[1]==='b'?-1:0);
+        steps[pos].push(['lead',note,+len,100]);
+      }
+      pos+=Number(len);
+    }
+    steps[start].push(['pad',pad,16,80]);
+    for(const [s,len,off] of bass)steps[start+s].push(['bass',root+off,len,s%4?92:105]);
+    const stride=16/arp.length;
+    arp.forEach((k,i)=>steps[start+i*stride].push(['arp',pad[k%3]+up+(k>=3?12:0),stride,i%4?78:96]));
+    if(!drums)return;
+    const boss=drums==='boss',fill=bar%8===7;
+    for(let s=0;s<16;s++){
+      const hit=(n,v)=>steps[start+s].push(['drums',n,1,v]);
+      if(boss?s%4===0:s%8===0||(s===10&&bar%2))hit(36,boss?112:110);
+      if(s===4||s===12)hit(38,100);
+      else if(fill&&s>=(boss?13:14))hit(38,boss?72:70);
+      if(boss)hit(42,s%2?72:48);
+      else if(s%2===0)hit(42,s%4?70:45);
+      if(s===0&&bar%8===0)hit(49,90);
+    }
+  });
+  return {bpm,steps};
+}
+
+const VOICES={
+  lead:{a:.01,d:.25,s:.75,r:.18,dark:1500,bright:5200,fa:.005,fd:.3,gain:.20},
+  pad: {a:.35,d:1,s:.8,r:.6,dark:900,bright:2200,fa:.6,fd:1.2,gain:.075*.55},
+  bass:{a:.004,d:.18,s:.55,r:.08,dark:260,bright:1800,fa:.002,fd:.12,gain:.30},
+  arp: {a:.003,d:.16,s:.2,r:.12,dark:900,bright:4200,fa:.002,fd:.1,gain:.085}
+};
+function initMusic(c){
+  AU.music=c.createGain();AU.music.gain.value=.32;AU.music.connect(AU.master);
+  // デューティ比32%のパルス波（直流成分を除いたフーリエ係数）
+  const real=new Float32Array(64);
+  for(let i=1;i<real.length;i++)real[i]=4*Math.sin(Math.PI*i*.32)/(Math.PI*i);
+  AU.pulse=c.createPeriodicWave(real,new Float32Array(real.length),{disableNormalization:true});
+
+  // 打楽器は初回だけ合成し、音量を変えて再利用する。
+  const rate=c.sampleRate;
+  function drum(seconds,hp,level,decay,snare=false){
+    const buf=c.createBuffer(1,Math.ceil(rate*seconds),rate),data=buf.getChannelData(0);
+    const a=Math.exp(-2*Math.PI*hp/rate);
+    let low=0,phase=0;
+    for(let i=0;i<data.length;i++){
+      const t=i/rate;
+      let x;
+      if(!hp){
+        phase+=2*Math.PI*(45+110*Math.exp(-t/.035))/rate;
+        x=Math.sin(phase);
+      }else{
+        x=(Math.random()*2-1)*Math.sqrt(3);
+        low=a*low+(1-a)*x;
+        x-=low;
+      }
+      let y=x*level*Math.exp(-t/decay);
+      if(snare)y+=.18*Math.sin(2*Math.PI*190*t)*Math.exp(-t/.05);
+      data[i]=y*Math.min(1,(seconds-t)/.005);
+    }
+    return buf;
+  }
+  AU.drums={36:drum(.35,0,.55,.16),38:drum(.22,1200,.22,.07,true),42:drum(.06,7000,.12,.018),49:drum(1.4,5000,.10,.45)};
+
+  const ir=c.createBuffer(2,Math.ceil(rate*1.6),rate);
+  for(let ch=0;ch<2;ch++){
+    const data=ir.getChannelData(ch);
+    let energy=0;
+    for(let i=Math.ceil(.012*rate);i<data.length;i++){
+      data[i]=(Math.random()*2-1)*Math.exp(-6.9*i/data.length);
+      energy+=data[i]*data[i];
+    }
+    const scale=.48/Math.sqrt(energy);
+    for(let i=0;i<data.length;i++)data[i]*=scale;
+  }
+  const reverb=c.createConvolver();reverb.normalize=false;reverb.buffer=ir;
+  AU.mix=c.createGain();AU.mix.connect(AU.music);
+  AU.mix.connect(reverb).connect(AU.music);
+}
+function playNote(t,dur,part,note,velocity){
+  const c=AU.ctx;
+  if(part==='drums'){
+    const src=c.createBufferSource(),g=c.createGain();
+    src.buffer=AU.drums[note];g.gain.value=velocity/127;
+    src.connect(g).connect(AU.track);src.start(t);
+    return;
+  }
+  const v=VOICES[part],gate=t+dur*(part==='pad'?.99:.88),end=gate+5*v.r;
+  const filter=c.createBiquadFilter(),amp=c.createGain();
+  filter.Q.value=-6;
+  function envelope(param,base,peak,a,d,s){
+    param.setValueAtTime(base,t);
+    param.linearRampToValueAtTime(peak,t+a);
+    param.setTargetAtTime(base+(peak-base)*s,t+a,d);
+    param.setTargetAtTime(base,gate,v.r);
+  }
+  envelope(filter.frequency,v.dark,v.bright,v.fa,v.fd,.15);
+  envelope(amp.gain,0,v.gain*velocity/100,v.a,v.d,v.s);
+  amp.gain.setValueAtTime(0,end);
+  filter.connect(amp).connect(AU.outputs[part]);
+  function osc(n,type,dest,detune=0){
+    const o=c.createOscillator();
+    if(type==='pulse')o.setPeriodicWave(AU.pulse);else o.type=type;
+    o.frequency.value=mtof(n);o.detune.value=detune;
+    o.connect(dest);o.start(t);o.stop(end);
+    return o;
+  }
+  if(part==='pad'){
+    // 和音全体でフィルターと音量エンベロープを共有する。
+    for(const side of [-1,1]){
+      const pan=c.createStereoPanner();pan.pan.value=side*.7;pan.connect(filter);
+      for(const n of note)osc(n,'sawtooth',pan,side*9);
+    }
+  }else if(part==='lead'){
+    const lead=osc(note,'pulse',filter),vib=c.createOscillator(),depth=c.createGain();
+    vib.frequency.value=5.2;depth.gain.setValueAtTime(0,t);depth.gain.linearRampToValueAtTime(6,t+.4);
+    vib.connect(depth).connect(lead.detune);vib.start(t);vib.stop(end);
+  }else if(part==='bass'){
+    const sub=c.createGain();sub.gain.value=.45;sub.connect(filter);
+    osc(note,'sawtooth',filter);osc(note-12,'square',sub);
+  }else osc(note,'square',filter);
+}
+function schedule(until=AU.ctx.currentTime+.35){
+  const song=SONGS[AU.mode],st=60/song.bpm/4,now=AU.ctx.currentTime;
+  if(AU.next<now)AU.next=now+.02;
+  while(AU.next<until){
+    for(const [part,n,len,vel] of song.steps[AU.step])playNote(AU.next,len*st,part,n,vel);
+    AU.step=(AU.step+1)%song.steps.length;
+    AU.next+=st;
   }
 }
-function setMusic(mode){if(AU.mode!==mode){AU.mode=mode;AU.step=0}}
+function setMusic(mode){
+  if(AU.mode===mode&&AU.track)return;
+  AU.mode=mode;
+  const c=AU.ctx;if(!c)return;
+  // 先読み済みの旧曲だけをフェードし、残響は切らない。
+  if(AU.track)AU.track.gain.setTargetAtTime(0,c.currentTime,.04);
+  AU.track=c.createGain();AU.track.connect(AU.mix);
+  function pan(p){
+    const node=c.createStereoPanner();node.pan.value=p;node.connect(AU.track);return node;
+  }
+  AU.outputs={lead:pan(.15),arp:pan(-.3),bass:pan(0),pad:AU.track};
+  AU.step=0;AU.next=c.currentTime+.04;
+  schedule();
+}
 function applyMute(){$('#soundBtn').textContent=save.muted?'×':'♪';$('#soundBtn').setAttribute('aria-pressed',String(!save.muted));if(AU.master)AU.master.gain.setTargetAtTime(save.muted?0:.9,AU.ctx.currentTime,.03)}
 document.addEventListener('visibilitychange',()=>{if(!AU.ctx)return;if(document.hidden){AU.ctx.suspend();if(phase==='drag')endDrag()}else AU.ctx.resume()});
 document.addEventListener('pointerdown',()=>audio(),{capture:true});

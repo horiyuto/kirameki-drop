@@ -128,6 +128,53 @@ const openStages = (page) => page.evaluate(() => [...document.querySelectorAll('
 
 const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
 
+/* ---------- BGM（ループと曲の切り替え） ---------- */
+{
+  const page = await browser.newPage();
+  watch(page, 'music');
+  await page.goto(BASE);
+  const levels = await page.evaluate(async () => {
+    const modes = ['menu', 'battle', 'boss'];
+    const rate = 44100, seconds = 4;
+    const ctx = AU.ctx = new OfflineAudioContext(2, rate * seconds * modes.length, rate);
+    AU.master = ctx.destination;
+    initMusic(ctx);
+    let rendering;
+    for (const [i, mode] of modes.entries()) {
+      const end = (i + 1) * seconds;
+      setMusic(mode);
+      // 冒頭の先読み後、最終小節へ飛ばして次の周回まで鳴らす。
+      AU.step = SONGS[mode].steps.length - 16;
+      schedule(end + 0.35);
+      if (AU.step >= 32) throw new Error(`${mode}: did not loop`);
+      const pause = i < modes.length - 1 ? ctx.suspend(end) : null;
+      if (!rendering) rendering = ctx.startRendering();
+      else await ctx.resume();
+      if (pause) await pause;
+    }
+    const buffer = await rendering;
+    return modes.map((mode, i) => {
+      let peak = 0, minRms = Infinity;
+      for (let ch = 0; ch < 2; ch++) {
+        const samples = buffer.getChannelData(ch);
+        for (let start = i * rate * seconds; start < (i + 1) * rate * seconds; start += rate / 10) {
+          let energy = 0;
+          for (let j = start; j < start + rate / 10; j++) {
+            peak = Math.max(peak, Math.abs(samples[j]));
+            energy += samples[j] ** 2;
+          }
+          minRms = Math.min(minRms, Math.sqrt(energy / (rate / 10)));
+        }
+      }
+      return { mode, peak, minRms };
+    });
+  });
+  for (const { mode, peak, minRms } of levels) {
+    check(peak < 1 && minRms > 0.001, `${mode}: no clipping or silent 100 ms windows on either channel`);
+  }
+  await page.close();
+}
+
 /* ---------- スマホ縦（タッチ） ---------- */
 {
   const page = await browser.newPage();
