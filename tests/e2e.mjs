@@ -38,7 +38,7 @@ function check(cond, msg) {
 function watch(page, label) {
   page.on('pageerror', (e) => errors.push(`${label} pageerror: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`${label} console: ${m.text()}`); });
-  page.on('requestfailed', (r) => errors.push(`${label} requestfailed: ${r.url()}`));
+  page.on('requestfailed', (r) => errors.push(`${label} requestfailed: ${r.url()} (${r.resourceType()}, ${r.failure()?.errorText})`));
   page.on('response', (r) => { if (r.status() >= 400) errors.push(`${label} HTTP ${r.status()}: ${r.url()}`); });
 }
 
@@ -138,14 +138,65 @@ const settle = (page) => waitFor(page, () => board.every((row) => row.every((o) 
 
 const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
 
+/* ---------- BGM（ループと曲の切り替え） ---------- */
+{
+  const page = await browser.newPage();
+  watch(page, 'music');
+  await page.goto(BASE);
+  await page.waitForSelector('#tabBody .stage');
+  const levels = await page.evaluate(async () => {
+    const { state: AU, SONGS, setup, setMusic, schedule } = KAudio;
+    const modes = ['menu', 'battle', 'boss', 'puzzle', 'daily'];
+    const rate = 44100, seconds = 4;
+    const ctx = new OfflineAudioContext(2, rate * seconds * modes.length, rate);
+    setup(ctx, ctx.destination);
+    let rendering;
+    for (const [i, mode] of modes.entries()) {
+      const end = (i + 1) * seconds;
+      setMusic(mode);
+      // 冒頭の先読み後、最終小節へ飛ばして次の周回まで鳴らす。
+      const song = SONGS[mode];
+      AU.step = song.steps ? song.steps.length - 16 : song.mel.length - 8;
+      schedule(end + 0.35);
+      if (AU.step >= (song.steps ? 32 : 16)) throw new Error(`${mode}: did not loop`);
+      const pause = i < modes.length - 1 ? ctx.suspend(end) : null;
+      if (!rendering) rendering = ctx.startRendering();
+      else await ctx.resume();
+      if (pause) await pause;
+    }
+    const buffer = await rendering;
+    return modes.map((mode, i) => {
+      // 詰めパズルと今日の盤面は音の短い8分音符で、音と音の間に休みがある。
+      const windowMs = SONGS[mode].steps ? 100 : 500;
+      const chunk = rate * windowMs / 1000;
+      let peak = 0, minRms = Infinity;
+      for (let ch = 0; ch < 2; ch++) {
+        const samples = buffer.getChannelData(ch);
+        for (let start = i * rate * seconds; start < (i + 1) * rate * seconds; start += chunk) {
+          let energy = 0;
+          for (let j = start; j < start + chunk; j++) {
+            peak = Math.max(peak, Math.abs(samples[j]));
+            energy += samples[j] ** 2;
+          }
+          minRms = Math.min(minRms, Math.sqrt(energy / chunk));
+        }
+      }
+      return { mode, peak, minRms, windowMs };
+    });
+  });
+  for (const { mode, peak, minRms, windowMs } of levels) {
+    check(peak < 1 && minRms > 0.001, `${mode}: no clipping or silent ${windowMs} ms windows on either channel`);
+  }
+  await page.close();
+}
+
 /* ---------- スマホ縦（タッチ） ---------- */
 {
   const page = await browser.newPage();
   watch(page, 'mobile');
   await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await page.evaluateOnNewDocument(() => localStorage.clear());
   await page.goto(BASE, { waitUntil: 'load' });
-  await page.evaluate(() => localStorage.clear());
-  await page.reload({ waitUntil: 'load' });
   await waitFor(page, () => document.querySelectorAll('#tabBody .stage').length > 0, 5000);
 
   check(await page.evaluate(() => KArt.FILES.length === 42 && KArt.FILES.every((n) => KArt.img(n))), 'all 42 pixel-art images load under the Pages subpath');
@@ -294,7 +345,7 @@ const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', 
   const page = await browser.newPage();
   watch(page, 'desktop');
   await page.setViewport({ width: 1280, height: 800 });
-  await page.goto(BASE, { waitUntil: 'load' });
+  await page.goto(BASE, { waitUntil: 'networkidle0' });
   await waitFor(page, () => document.querySelectorAll('#tabBody .stage').length > 0, 5000);
 
   check(await page.evaluate(() => save.stars[1] >= 1 && KSave.stageOpen(save, STAGES, 1)), 'saved clear unlocks stage 2 after reload');

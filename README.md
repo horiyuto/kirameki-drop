@@ -50,13 +50,15 @@
 | `js/audio.js` | 効果音とBGM |
 | `js/game.js` | 画面と操作 |
 
+BGM は最初のタップ・クリックで再生が始まります。ステージ選択で「あそびかた」を開くとメニュー曲（96 BPM）、ステージを選ぶとバトル曲（132 BPM）、複数 WAVE のステージの最終 WAVE ではボス曲（150 BPM）が流れます。詰めパズル（84 BPM）と今日の盤面（120 BPM）にはそれぞれ専用の曲があります。
+
 ```sh
 node --test tests/engine.test.js   # エンジン・全パズルの解答・保存データのテスト
 npm install --no-save --no-package-lock puppeteer@23
 node tests/e2e.mjs                 # /kirameki-drop/ サブパスで配信し、スマホ（タッチ）とPC（マウス）で実際に操作して確認
 ```
 
-スクリーンショットは `artifacts/` に保存されます。詰めパズルの解答は `tests/engine.test.js` にあります。
+ブラウザテストでは BGM 全5曲のループと切り替えも `OfflineAudioContext` で再生し、無音やクリッピングがないか確認します。スクリーンショットは `artifacts/` に保存されます。詰めパズルの解答は `tests/engine.test.js` にあります。
 
 GitHub Actions はすべてのブランチへの push でテストを実行します。`main` への push では、GitHub Pages が有効な場合だけデプロイします。
 
