@@ -23,7 +23,9 @@ jobs:
         with:
           node-version: 20
       - name: Syntax check
-        run: node --check tests/e2e.mjs
+        run: for f in js/*.js tests/e2e.mjs; do node --check "$f"; done
+      - name: Unit tests (engine, puzzles, save data)
+        run: node --test tests/engine.test.js
       - name: Install browser test tools
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk > /dev/null
@@ -67,7 +69,7 @@ jobs:
       - name: Build site
         run: |
           mkdir _site
-          cp index.html _site/
+          cp -r index.html css js assets _site/
           touch _site/.nojekyll
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
