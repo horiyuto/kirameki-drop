@@ -253,6 +253,24 @@ const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', 
   }, SAVE_KEY), 'daily score is saved for today');
   await page.screenshot({ path: `${OUT}/11-daily-result-mobile.png` });
 
+  // 10手目の終了演出中にメニューから同じ日付の盤面を開き直す。
+  await page.tap('#rRetry');
+  await page.waitForFunction(() => phase === 'idle' && D.left === 10);
+  await settle(page);
+  const roundTrip = await page.evaluate(() => {
+    for (let r = 0; r < ROWS; r++) for (let c = 1; c < COLS; c++) {
+      if (!board[r][c - 1].chain && !board[r][c].chain) return [[r, c - 1], [r, c], [r, c - 1]];
+    }
+  });
+  for (let i = 0; i < 10; i++) await dragPath(page, roundTrip, true);
+  check(await page.evaluate(() => phase === 'over' && D.left === 0 && document.getElementById('result').hidden), 'daily finish animation starts after ten drags');
+  await page.click('#menuBtn');
+  await page.click('#dailyGo');
+  await sleep(1400);
+  check(await page.evaluate(() => phase === 'idle' && D.left === 10 && D.score === 0 && document.getElementById('result').hidden), 'previous daily result does not cover the restarted board');
+  await dragPath(page, roundTrip, true);
+  check(await page.evaluate(() => phase === 'idle' && D.left === 9), 'the restarted daily board accepts the next drag');
+
   // くさり・爆弾・光るマスの見た目
   await page.evaluate(() => { save.stars[7] = 1; startStage(9); });
   await page.tap('#go');
@@ -317,6 +335,50 @@ const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', 
     check(await idle(page), 'timed-out move resolves');
     check(await page.evaluate((t) => S.turns === t + 1, before), 'timed-out move uses one turn');
     check(await boardOk(page), 'board is full after the timed-out move');
+  }
+  await page.close();
+}
+
+// 短い画面でも開始案内を読み切れ、各WAVEの敵と盤面が収まること。
+{
+  const page = await browser.newPage();
+  watch(page, 'layout');
+  for (const [width, height] of [[320, 568], [360, 640], [390, 844], [1280, 720], [1280, 650], [1024, 600]]) {
+    await page.setViewport({ width, height, isMobile: width < 480, hasTouch: width < 480 });
+    // isMobile の切り替え時は setViewport が自動で再読み込みする。
+    if (page.url() !== BASE) await page.goto(BASE);
+    await page.waitForSelector('#tabBody .stage');
+    await page.waitForFunction(() => Math.abs(size * COLS - cv.clientWidth) < 1);
+    const issues = await page.evaluate(() => {
+      const issues = new Set();
+      const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
+      for (const st of STAGES) {
+        startStage(st.id);
+        const intro = document.getElementById('intro');
+        if (rect('#intro h2').top < 0) issues.add('intro heading');
+        intro.scrollTop = intro.scrollHeight;
+        if (rect('#go').bottom > innerHeight) issues.add('start button');
+        document.getElementById('go').click();
+        const b = rect('#board');
+        if (b.bottom > innerHeight || b.width / 6 < 48 || Math.abs(b.width / 6 - b.height / 5) > 1 || Math.abs(size * 6 - b.width) > 1) issues.add('board size');
+        if (st.hint && (document.getElementById('hint').hidden || rect('#hint').bottom > b.top)) issues.add('hint overlaps board');
+        if ([...document.querySelectorAll('#stageName, .tool .lb')].some((el) => el.scrollWidth > el.clientWidth)) issues.add('clipped labels');
+        do {
+          if (S.wave) loadWaveUI();
+          const field = rect('#field');
+          for (const canvas of document.querySelectorAll('.enemy canvas')) {
+            const enemy = canvas.getBoundingClientRect();
+            if (enemy.top < field.top || enemy.height < 48 || enemy.bottom > field.bottom) issues.add('enemy ' + st.name);
+          }
+        } while (E.nextWave(S));
+        if (st.hint) {
+          document.getElementById('hint').hidden = true;
+          if (rect('#board').top !== b.top || rect('#board').width !== b.width) issues.add('board moved when hint closed');
+        }
+      }
+      return [...issues];
+    });
+    check(!issues.length, `${width}x${height}: stage intros, enemies, controls and board fit${issues.length ? ': ' + issues.join(', ') : ''}`);
   }
   await page.close();
 }

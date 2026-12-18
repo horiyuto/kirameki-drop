@@ -15,6 +15,7 @@ function store() { KSave.store(storage(), save); }
 // テストからも見える状態
 let mode = 'battle';   // 'battle' | 'puzzle' | 'daily'
 let phase = 'menu';    // 'menu' | 'intro' | 'idle' | 'drag' | 'resolve' | 'over'
+let screenVersion = 0;
 let board = [];
 let S = null;          // バトルの状態
 let P = null;          // 詰めパズルの状態
@@ -340,7 +341,18 @@ function setHeader(title, a, b) {
   $('#chipA').hidden = !a;
   $('#chipB').hidden = !b;
 }
-function hideOverlays() { ['#menu', '#how', '#intro', '#result'].forEach((s) => { $(s).hidden = true; }); closeSheet(); }
+function hideOverlays() {
+  screenVersion++;
+  ['#menu', '#how', '#intro', '#result'].forEach((s) => { $(s).hidden = true; });
+  $('#banner').classList.remove('show');
+  $('#combo').classList.remove('on');
+  closeSheet();
+}
+async function waitForResult(ms) {
+  const version = screenVersion;
+  await wait(ms);
+  return version === screenVersion;
+}
 function closeSheet() { $('#sheet').hidden = true; }
 function setLayout(m) {
   mode = m;
@@ -536,6 +548,7 @@ function showIntro(st) {
   el.querySelectorAll('[data-w]').forEach((s) => { const e = st.waves[s.dataset.w][s.dataset.k]; s.prepend(pic(KArt.enemy(e.kind, e.color), 64, 64)); });
   el.querySelectorAll('[data-a]').forEach((d) => { d.prepend(pic(KArt.help(st.assists[d.dataset.a].type), 16, 16)); });
   el.hidden = false;
+  el.scrollTop = 0;
   $('#go').onclick = () => {
     el.hidden = true;
     audio();
@@ -552,7 +565,7 @@ async function win() {
   const stars = KSave.starsFor(S.turns, S.stage.par);
   const rec = KSave.recordStage(save, S.stage.id, stars);
   store();
-  await wait(1200);
+  if (!(await waitForResult(1200))) return;
   const i = STAGES.indexOf(S.stage), next = STAGES[i + 1];
   const r = $('#result');
   r.innerHTML = `<div class="headline">ステージクリア！</div><div class="big stars">${starHtml(stars)}</div>
@@ -568,9 +581,9 @@ async function lose() {
   SE.lose();
   KAudio.setMusic('menu');
   banner('GAME OVER');
-  await wait(1200);
+  if (!(await waitForResult(1200))) return;
   const r = $('#result');
-  r.innerHTML = `<div class="headline">ざんねん…</div><div class="card px"><p>${S.stage.name}で力つきました。</p><p class="muted">ヒント：${S.stage.desc}</p><p class="muted">おたすけは何度でも作戦に使えます。使いどころを変えてみよう。</p></div>
+  r.innerHTML = `<div class="headline">ざんねん…</div><div class="card px"><p>${S.stage.name}で力つきました。</p><p class="muted">ヒント：${S.stage.desc}</p><p class="muted">おたすけは回数限定。使いどころを変えてみよう。</p></div>
     <div class="row"><button class="btn" id="rRetry">もう一度</button><button class="btn sub" id="rMenu">ステージ選択</button></div>`;
   r.hidden = false;
   $('#rRetry').onclick = () => startStage(S.stage.id);
@@ -613,7 +626,7 @@ async function puzzleMove() {
   puzzlePanel();
   phase = 'over';
   if (ok) { SE.clear(); banner('クリア！'); } else { SE.miss(); banner('おしい！'); }
-  await wait(1100);
+  if (!(await waitForResult(1100))) return;
   const sum = E.summarize(groups, glow);
   const next = PUZZLES[P.index + 1];
   const r = $('#result');
@@ -671,7 +684,7 @@ async function dailyMove() {
   store();
   SE.clear();
   banner('しゅうりょう！');
-  await wait(1200);
+  if (!(await waitForResult(1200))) return;
   const r = $('#result');
   r.innerHTML = `<div class="headline">今日の盤面</div><div class="score">${D.score.toLocaleString()}</div>
     <div class="card px"><p>${D.key}（ルール：${D.rule.name}）</p><p>今日のベスト：<b>${rec.best.toLocaleString()}</b>${rec.newBest && rec.prev ? ' <span style="color:var(--gold)">更新！</span>' : ''}</p>

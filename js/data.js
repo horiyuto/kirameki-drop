@@ -10,7 +10,7 @@
     {
       id: 1, name: 'はじまりの泉', bg: 'spring', tint: '#3b6fd855', time: 8, par: 2,
       desc: 'まずは動かしてみよう。同じ色を3つそろえると攻撃します。',
-      hint: 'ドロップを1つつかんで、離さずになぞって動かそう',
+      hint: 'ドロップを1つつかんで、離さずになぞろう',
       power: 450, life: 6000, rcv: 400, effect: { type: 'combo', n: 3, mul: 1.5 },
       assists: [{ type: 'time', s: 3, uses: 1 }],
       waves: [[{ kind: 'blob', name: 'ぷるる', color: 'water', hp: 3000, atk: 300, cd: 3 }]]
@@ -72,7 +72,7 @@
     {
       id: 9, name: 'くさりの谷', bg: 'valley', tint: '#2f9a3a44', time: 7, par: 6,
       desc: 'じゃらりんはドロップにくさりをかけます。くさりドロップは動かせませんが、そろえて消すと外れます。',
-      hint: 'くさりドロップはつかめず、なぞる道にもできません',
+      hint: 'くさりドロップはつかめず、通り抜けもできません',
       power: 500, life: 6000, rcv: 400, effect: { type: 'combo', n: 4, mul: 2 },
       assists: [{ type: 'unchain', uses: 2 }, { type: 'time', s: 3, uses: 1 }],
       waves: [
@@ -83,7 +83,7 @@
     {
       id: 10, name: 'ばくだん工房', bg: 'forge', tint: '#ff8a3a44', time: 7, par: 5,
       desc: 'ぱちぱちはドロップに爆弾をしかけます。3ターン以内に消さないと爆発してライフが減ります。',
-      hint: '爆弾のついたドロップは、数字が0になる前にそろえて消そう',
+      hint: '爆弾の数字が0になる前にそろえて消そう',
       power: 500, life: 6000, rcv: 400, effect: { type: 'colors', n: 4, mul: 2.5 },
       assists: [{ type: 'unchain', uses: 1 }, { type: 'heal', pct: 0.3, uses: 1 }, { type: 'convert', from: 'dark', to: 'water', uses: 1 }],
       waves: [
@@ -94,7 +94,7 @@
     {
       id: 11, name: 'ひかりの舞台', bg: 'stage', tint: '#ffd76a44', time: 7, par: 6,
       desc: '光るマスの上で消したドロップは威力2倍。かげの一座は守りがかたいので、光るマスをねらおう。',
-      hint: '光るマスにドロップを重ねて消すと、そのまとまりの威力が2倍',
+      hint: '光るマスの上で消すと、そのまとまりの威力が2倍',
       glow: [[1, 1], [1, 4], [2, 2], [2, 3], [3, 1], [3, 4]],
       power: 450, life: 6000, rcv: 400, effect: { type: 'combo', n: 4, mul: 2 },
       assists: [{ type: 'convert', from: 'heart', to: 'light', uses: 1 }, { type: 'time', s: 3, uses: 1 }],
@@ -106,7 +106,7 @@
     {
       id: 12, name: 'かたちの門', bg: 'sea', tint: '#3fb6d455', time: 8, par: 6,
       desc: '門の甲羅は、形消し（十字・L字・横一列・縦一列・3×3の四角）をしたターンしかダメージを受けません。',
-      hint: '5個で十字やL字、横に6個、縦に5個、9個で四角。形で消すと特別な効果も',
+      hint: '十字・L字・一列・3×3の四角で消そう',
       power: 500, life: 6000, rcv: 400, effect: { type: 'shape', mul: 2 },
       assists: [{ type: 'time', s: 3, uses: 2 }, { type: 'refresh', uses: 1 }],
       waves: [

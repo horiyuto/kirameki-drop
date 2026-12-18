@@ -48,6 +48,7 @@ header {
   background: linear-gradient(#3a2378, #2c1a60); border-bottom: var(--o) solid var(--ink);
 }
 header .title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 900; font-size: 14px; text-shadow: 0 2px 0 var(--ink); }
+.stats { display: flex; gap: 8px; }
 .chip {
   background: var(--panel2); padding: 3px 8px; font-weight: 800; white-space: nowrap; font-size: 12px;
   box-shadow: 0 -2px 0 0 var(--ink), 0 2px 0 0 var(--ink), -2px 0 0 0 var(--ink), 2px 0 0 0 var(--ink), inset 0 2px 0 rgba(255,255,255,.12);
@@ -59,13 +60,20 @@ header .title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; te
   box-shadow: 0 -3px 0 0 var(--ink), 0 3px 0 0 var(--ink), -3px 0 0 0 var(--ink), 3px 0 0 0 var(--ink), inset 0 3px 0 rgba(255,255,255,.25), inset 0 -3px 0 rgba(0,0,0,.25);
 }
 .icon:active { transform: translateY(2px); }
+@media (max-width: 420px) {
+  header { gap: 6px; }
+  header .title { font-size: 13px; }
+  .stats { flex-direction: column; gap: 5px; text-align: center; }
+  .chip { font-size: 11px; line-height: 1.2; padding: 1px 5px; }
+}
 
 /* 上の場面（敵・目標・スコア） */
 #field { position: relative; flex: 1; min-height: 96px; overflow: hidden; border-bottom: var(--o) solid var(--ink); }
 #bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 100%; }
 #enemies { position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: center; gap: 4px; padding: 6px 8px 8px; }
-.enemy { position: relative; display: flex; flex-direction: column; align-items: center; flex: 1; max-width: 150px; min-width: 0; transition: opacity .4s, transform .4s; }
-.enemy canvas { width: clamp(72px, 28vw, 124px); max-width: 100%; height: auto; aspect-ratio: 1; display: block; animation: bob 1.6s steps(2) infinite; }
+.enemy { position: relative; display: flex; flex-direction: column; align-items: center; flex: 1; max-width: 150px; min-width: 0; max-height: 100%; line-height: 1.2; transition: opacity .4s, transform .4s; }
+.enemy > :not(canvas) { flex: none; }
+.enemy canvas { width: clamp(72px, 28vw, 124px); max-width: 100%; min-height: 0; object-fit: contain; aspect-ratio: 1; display: block; animation: bob 1.6s steps(2) infinite; }
 .enemy.boss canvas { width: clamp(96px, 40vw, 168px); }
 .enemy:nth-child(2) canvas { animation-delay: -.5s; }
 .enemy:nth-child(3) canvas { animation-delay: -1s; }
@@ -85,6 +93,10 @@ header .title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; te
 
 #panel { position: absolute; left: 10px; right: 10px; top: 10px; max-height: calc(100% - 20px); background: rgba(36, 20, 82, .9); padding: 10px 12px; font-size: 13px; line-height: 1.6; overflow: auto; }
 #panel h3 { margin: 0 0 4px; font-size: 13px; color: var(--gold); text-shadow: 0 2px 0 var(--ink); }
+@media (max-height: 660px) {
+  #panel { padding: 6px 10px; line-height: 1.4; }
+  #panel p { margin: 6px 0 0; }
+}
 .goals { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .goals li { display: flex; gap: 8px; align-items: center; font-size: 14px; }
 .goals .box { width: 18px; height: 18px; flex: none; background: var(--ink); display: grid; place-items: center; font-size: 13px; color: var(--mint); box-shadow: 0 0 0 2px var(--lav); }
@@ -119,6 +131,11 @@ header .title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; te
 .tool:active:not(:disabled) { transform: translateY(2px); }
 .tool:disabled { filter: grayscale(1) brightness(.6); cursor: default; }
 .tool.wide { flex-direction: row; justify-content: center; gap: 6px; font-size: 13px; padding: 8px 6px; max-width: 160px; }
+@media (max-width: 370px) {
+  #tools { gap: 2px; padding-inline: 6px; }
+  .tool:not(.wide) { padding-inline: 0; }
+  .tool .n { right: -4px; }
+}
 .tool.ready { animation: ready 1.2s steps(2) infinite; }
 @keyframes ready { 50% { background: linear-gradient(#7a5ad8, #5a3ab0); } }
 
@@ -131,19 +148,26 @@ header .title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; te
 #timer { position: relative; height: 8px; margin: 0 12px 8px; background: var(--ink); box-shadow: 0 0 0 2px var(--ink); flex: none; }
 #timer i { display: block; height: 100%; width: 100%; background: var(--gold); background-image: linear-gradient(rgba(255,255,255,.45) 0 2px, transparent 2px); }
 
-#boardwrap { position: relative; flex: none; padding: 3px 7px calc(7px + env(safe-area-inset-bottom)); }
+#boardwrap {
+  position: relative; flex: none; align-self: center; width: 100%;
+  /* 操作欄を除く高さの約2/3を6:5の盤面に使い、残りを敵とヒントにあてる。 */
+  max-width: 60vh;
+  max-width: calc((100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 180px) * .8);
+  padding: 3px 7px calc(7px + env(safe-area-inset-bottom));
+}
 #board { display: block; width: 100%; aspect-ratio: 6 / 5; touch-action: none; background: #2a1a5c;
   box-shadow: 0 -3px 0 0 var(--ink), 0 3px 0 0 var(--ink), -3px 0 0 0 var(--ink), 3px 0 0 0 var(--ink), 0 7px 0 0 rgba(10, 4, 30, .6); }
 #combo { position: absolute; right: 16px; top: 8px; font-weight: 900; font-size: 24px; color: #fff; pointer-events: none; opacity: 0;
   text-shadow: 3px 0 #a0185a, -3px 0 #a0185a, 0 3px #a0185a, 0 -3px #a0185a, 0 5px var(--ink); }
 #combo.on { opacity: 1; }
-#hint { position: absolute; left: 14px; right: 14px; bottom: calc(16px + env(safe-area-inset-bottom)); text-align: center; font-size: 12.5px; background: rgba(26, 13, 56, .92); padding: 7px 8px; pointer-events: none; }
+#hint { flex: none; padding: 4px 6px; text-align: center; text-wrap: balance; font-size: 12.5px; line-height: 1.3; background: var(--ink); }
 
 /* 画面いっぱいの重ね画面 */
 .overlay { position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center; overflow: auto;
   padding: calc(14px + env(safe-area-inset-top)) 16px calc(18px + env(safe-area-inset-bottom));
   background: var(--stars, none) 0 0 / 96px 96px repeat, linear-gradient(rgba(36, 20, 82, .97), rgba(20, 10, 50, .98)); }
-.overlay.center { justify-content: center; }
+.overlay.center { justify-content: safe center; }
+.overlay.center > * { flex: none; }
 .logo { margin: 6px 0 2px; line-height: 0; }
 .logo img { width: min(84vw, 384px); height: auto; aspect-ratio: 192 / 104; }
 .tag { color: var(--sub); font-size: 12.5px; margin: 8px 0 12px; text-align: center; line-height: 1.6; }
