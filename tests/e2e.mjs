@@ -9,7 +9,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PREFIX = '/kirameki-drop/';
 const OUT = path.join(ROOT, 'artifacts');
 fs.mkdirSync(OUT, { recursive: true });
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png' };
 
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(req.url.split('?')[0]);
@@ -57,11 +57,12 @@ const idle = (page) => waitFor(page, () => phase === 'idle' || phase === 'over',
 const boardOk = (page) => page.evaluate(() =>
   board.length === ROWS && board.every((row) => row.length === COLS && row.every((o) => o && typeof o.t === 'string' && T[o.t])));
 
-// 3手以内の縦横の動きで、そろうなぞり方を盤面から探す（試したあとは元にもどす）
+// 3手以内の縦横の動きで、そろうなぞり方を盤面から探す（くさりは通らない。試したあとは元にもどす）
 function findPath(page) {
   return page.evaluate(() => {
     const dirs = [[0, 1], [1, 0], [0, -1], [-1, 0]];
     let best = null;
+    const free = (r, c) => r >= 0 && r < ROWS && c >= 0 && c < COLS && board[r][c] && !board[r][c].chain;
     const sw = (a, b) => { const t = board[a[0]][a[1]]; board[a[0]][a[1]] = board[b[0]][b[1]]; board[b[0]][b[1]] = t; };
     function dfs(cells) {
       if (cells.length > 1 && findCombos().length) { best = cells.map((x) => x.slice()); return; }
@@ -69,7 +70,7 @@ function findPath(page) {
       const [r, c] = cells[cells.length - 1];
       for (const [dr, dc] of dirs) {
         const nr = r + dr, nc = c + dc;
-        if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) continue;
+        if (!free(nr, nc)) continue;
         if (cells.length > 1) {
           const [pr, pc] = cells[cells.length - 2];
           if (pr === nr && pc === nc) continue;
@@ -82,9 +83,17 @@ function findPath(page) {
         if (best) return;
       }
     }
-    for (let r = 0; r < ROWS && !best; r++) for (let c = 0; c < COLS && !best; c++) dfs([[r, c]]);
+    for (let r = 0; r < ROWS && !best; r++) for (let c = 0; c < COLS && !best; c++) if (free(r, c)) dfs([[r, c]]);
     return best;
   });
+}
+
+// 方向の文字列（u/d/l/r）をマスの列にする
+function cellsOf(r, c, dirs) {
+  const D = { u: [-1, 0], d: [1, 0], l: [0, -1], r: [0, 1] };
+  const out = [[r, c]];
+  for (const k of dirs) { r += D[k][0]; c += D[k][1]; out.push([r, c]); }
+  return out;
 }
 
 function centers(page, cells) {
@@ -124,7 +133,8 @@ async function playMove(page, touch, label) {
   return true;
 }
 
-const openStages = (page) => page.evaluate(() => [...document.querySelectorAll('#stageList .stage')].filter((b) => !b.disabled).length);
+const openStages = (page) => page.evaluate(() => [...document.querySelectorAll('#tabBody .stage')].filter((b) => !b.disabled).length);
+const settle = (page) => waitFor(page, () => board.every((row) => row.every((o) => !o || Math.abs(o.dy) < 0.5)), 5000);
 
 const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
 
@@ -136,9 +146,12 @@ const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', 
   await page.goto(BASE, { waitUntil: 'load' });
   await page.evaluate(() => localStorage.clear());
   await page.reload({ waitUntil: 'load' });
-  await sleep(400);
+  await waitFor(page, () => document.querySelectorAll('#tabBody .stage').length > 0, 5000);
 
-  check(await page.evaluate(() => !document.getElementById('menu').hidden && document.querySelectorAll('#stageList .stage').length === STAGES.length), 'menu lists every stage under the Pages subpath');
+  check(await page.evaluate(() => KArt.FILES.length === 42 && KArt.FILES.every((n) => KArt.img(n))), 'all 42 pixel-art images load under the Pages subpath');
+  check(await page.evaluate(() => document.getElementById('titleImg').naturalWidth === 192 && document.getElementById('titleImg').alt === 'きらめきドロップ'), 'menu shows the title picture with alt text');
+  check(await page.evaluate(() => document.querySelectorAll('#tabs .tab').length === 3), 'menu has battle, puzzle and daily tabs');
+  check(await page.evaluate(() => document.querySelectorAll('#tabBody .stage').length === STAGES.length && STAGES.length === 12), 'battle tab lists all 12 stages');
   check(await openStages(page) === 1, 'only stage 1 is open on a fresh save');
   check(await page.evaluate(() => {
     const r = document.getElementById('board').getBoundingClientRect();
@@ -146,29 +159,115 @@ const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', 
   }), 'board fits the portrait phone screen');
   await page.screenshot({ path: `${OUT}/01-menu-mobile.png` });
 
-  await page.tap('#stageList .stage');
+  await page.tap('#tabBody .stage');
   await sleep(300);
-  check(await page.evaluate(() => !document.getElementById('intro').hidden && phase === 'intro'), 'stage intro is shown');
+  check(await page.evaluate(() => !document.getElementById('intro').hidden && phase === 'intro' && !document.querySelector('#team')), 'stage intro is shown without a team');
   await page.screenshot({ path: `${OUT}/02-intro-mobile.png` });
   await page.tap('#go');
   await sleep(300);
-  check(await page.evaluate(() => phase === 'idle' && !document.getElementById('hint').hidden), 'battle starts with the first-move hint');
+  check(await page.evaluate(() => phase === 'idle' && mode === 'battle' && !document.getElementById('hint').hidden), 'battle starts with the first-move hint');
+  check(await page.evaluate(() => document.querySelectorAll('#tools .tool').length === S.assists.length && S.assists.length >= 1), 'assist buttons replace the team row');
 
   await playMove(page, true, 'touch');
   check(await page.evaluate(() => document.getElementById('hint').hidden), 'hint hides after the first touch');
   await page.screenshot({ path: `${OUT}/03-battle-mobile.png` });
 
+  // おたすけ：時間+3秒は1回だけ。ターンは進まない
+  if (await page.evaluate(() => phase === 'idle')) {
+    const turns = await page.evaluate(() => S.turns);
+    await page.tap('#tools .tool');
+    await sleep(200);
+    check(await page.evaluate(() => !document.getElementById('sheet').hidden && !!document.getElementById('useAssist')), 'tapping an assist opens its sheet');
+    await page.tap('#useAssist');
+    await sleep(200);
+    check(await page.evaluate((t) => S.assists[0].left === 0 && S.timeBonus === 3 && S.turns === t && document.querySelector('#tools .tool').disabled, turns), 'assist is used once without using a turn');
+  }
+
   // 敵のHPを1にして、残りは実際の操作でクリアまで進める
-  let won = await page.evaluate(() => phase === 'over' && S.hp > 0);
+  let won = await page.evaluate(() => phase === 'over' && S.life > 0);
   for (let k = 0; k < 10 && !won; k++) {
     await page.evaluate(() => S.enemies.forEach((e) => { if (e.hp > 0) e.hp = 1; }));
     if (!(await playMove(page, true, `touch #${k + 2}`))) break;
-    won = await page.evaluate(() => phase === 'over' && S.hp > 0);
+    won = await page.evaluate(() => phase === 'over' && S.life > 0);
   }
   check(won, 'stage 1 can be cleared by dragging');
   check(await waitFor(page, () => !document.getElementById('result').hidden, 6000), 'result screen is shown');
   check(await page.evaluate((key) => ((JSON.parse(localStorage.getItem(key) || '{}').stars || {})[1] || 0) >= 1, SAVE_KEY), 'clear record is saved to localStorage');
   await page.screenshot({ path: `${OUT}/04-result-mobile.png` });
+
+  // 詰めパズル：解答どおりになぞるとクリア
+  await page.tap('#rMenu');
+  await sleep(200);
+  await page.tap('#tabs .tab[data-tab="puzzle"]');
+  await sleep(200);
+  check(await page.evaluate(() => document.querySelectorAll('#tabBody .stage').length === PUZZLES.length), 'puzzle tab lists every puzzle');
+  await page.screenshot({ path: `${OUT}/05-puzzles-mobile.png` });
+  await page.tap('#tabBody .stage');
+  await sleep(200);
+  check(await page.evaluate(() => mode === 'puzzle' && phase === 'idle' && P.p.id === 'p1' && document.querySelectorAll('#panel .goals li').length === 1), 'first puzzle starts with its goal panel');
+  await settle(page);
+  await page.screenshot({ path: `${OUT}/06-puzzle-mobile.png` });
+  await dragPath(page, cellsOf(4, 0, 'uuuu'), true);
+  check(await waitFor(page, () => !document.getElementById('result').hidden, 12000), 'puzzle result is shown');
+  check(await page.evaluate(() => /クリア/.test(document.querySelector('#result .headline').textContent) && P.met.every(Boolean)), 'the solution clears the puzzle');
+  check(await page.evaluate((key) => !!(JSON.parse(localStorage.getItem(key) || '{}').puzzles || {}).p1, SAVE_KEY), 'puzzle clear is saved');
+  await page.screenshot({ path: `${OUT}/07-puzzle-clear-mobile.png` });
+
+  // くさりドロップはつかめず、なぞる道にもできない
+  await page.evaluate(() => startPuzzle(PUZZLES.findIndex((p) => p.id === 'p7')));
+  await settle(page);
+  const chainBefore = await page.evaluate(() => E.boardText(board).join('/'));
+  await dragPath(page, [[0, 0], [0, 1]], true);
+  await sleep(200);
+  check(await page.evaluate((b) => phase === 'idle' && E.boardText(board).join('/') === b && /くさり/.test(document.getElementById('hint').textContent), chainBefore), 'a chained drop cannot be picked up');
+  await dragPath(page, [[1, 1], [1, 2]], true);
+  await sleep(200);
+  check(await page.evaluate((b) => phase === 'idle' && E.boardText(board).join('/') === b, chainBefore), 'a held drop cannot pass through a chained drop');
+  await page.screenshot({ path: `${OUT}/08-chain-puzzle-mobile.png` });
+
+  // 今日の盤面：10手のスコアアタック
+  await page.tap('#menuBtn');
+  await sleep(200);
+  await page.tap('#tabs .tab[data-tab="daily"]');
+  await sleep(200);
+  await page.screenshot({ path: `${OUT}/09-daily-menu-mobile.png` });
+  await page.tap('#dailyGo');
+  await sleep(300);
+  check(await page.evaluate(() => mode === 'daily' && phase === 'idle' && D.left === 10 && D.score === 0), 'daily board starts with 10 moves');
+  const dailyBoard = await page.evaluate(() => E.boardText(board).join('/'));
+  check(await page.evaluate((b) => E.boardText(E.dailySetup(todayKey()).board).join('/') === b, dailyBoard), 'daily board comes from the date seed');
+  const cells = await findPath(page);
+  if (cells) {
+    await dragPath(page, cells, true);
+    check(await idle(page), 'daily move resolves');
+    check(await page.evaluate(() => D.left === 9 && D.score >= 30), 'daily move scores points and uses one move');
+  }
+  await page.screenshot({ path: `${OUT}/10-daily-mobile.png` });
+  await page.evaluate(() => { D.left = 1; });
+  const last = await findPath(page);
+  if (last) await dragPath(page, last, true);
+  check(await waitFor(page, () => !document.getElementById('result').hidden, 12000), 'daily result is shown after the last move');
+  check(await page.evaluate((key) => {
+    const s = JSON.parse(localStorage.getItem(key) || '{}');
+    return (s.daily || {})[todayKey()] === D.score && s.dailyBest >= D.score && D.score > 0;
+  }, SAVE_KEY), 'daily score is saved for today');
+  await page.screenshot({ path: `${OUT}/11-daily-result-mobile.png` });
+
+  // くさり・爆弾・光るマスの見た目
+  await page.evaluate(() => { save.stars[7] = 1; startStage(9); });
+  await page.tap('#go');
+  await page.evaluate(() => {
+    board[1][1].chain = 3; board[2][4].chain = 99; board[3][2].bomb = 2; board[3][2].bombDmg = 1000; board[4][5].bomb = 1; board[4][5].bombDmg = 1000;
+  });
+  await settle(page);
+  await sleep(200);
+  await page.screenshot({ path: `${OUT}/12-gimmicks-mobile.png` });
+  await page.evaluate(() => startStage(11));
+  await page.tap('#go');
+  await settle(page);
+  await sleep(200);
+  check(await page.evaluate(() => glow.size === 6 && S.stage.id === 11), 'the glow stage marks six glowing cells');
+  await page.screenshot({ path: `${OUT}/13-glow-mobile.png` });
   await page.close();
 }
 
@@ -178,20 +277,24 @@ const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', 
   watch(page, 'desktop');
   await page.setViewport({ width: 1280, height: 800 });
   await page.goto(BASE, { waitUntil: 'load' });
-  await sleep(400);
+  await waitFor(page, () => document.querySelectorAll('#tabBody .stage').length > 0, 5000);
 
-  check(await openStages(page) === 2, 'saved clear unlocks stage 2 after reload');
+  check(await page.evaluate(() => save.stars[1] >= 1 && KSave.stageOpen(save, STAGES, 1)), 'saved clear unlocks stage 2 after reload');
   check(await page.evaluate(() => {
     const r = document.getElementById('app').getBoundingClientRect();
     return r.width <= 480 && Math.abs(r.left + r.width / 2 - innerWidth / 2) < 2;
   }), 'PC layout is a centered portrait column');
-  await page.screenshot({ path: `${OUT}/05-menu-desktop.png` });
+  await page.evaluate(() => { localStorage.setItem('kirameki-drop-save-v1', JSON.stringify({ stars: { 1: 3 }, muted: false })); });
+  await page.reload({ waitUntil: 'load' });
+  await waitFor(page, () => document.querySelectorAll('#tabBody .stage').length > 0, 5000);
+  check(await openStages(page) === 2, 'an old save with stage 1 cleared opens stage 2');
+  await page.screenshot({ path: `${OUT}/14-menu-desktop.png` });
 
-  await page.click('#stageList .stage:nth-child(2)');
+  await page.click('#tabBody .stage:nth-child(2)');
   await sleep(300);
   await page.click('#go');
   await sleep(300);
-  check(await page.evaluate(() => phase === 'idle' && S.st.id === 2), 'stage 2 starts');
+  check(await page.evaluate(() => phase === 'idle' && S.stage.id === 2), 'stage 2 starts');
 
   const pressed = await page.evaluate(() => document.getElementById('soundBtn').getAttribute('aria-pressed'));
   await page.click('#soundBtn');
@@ -199,7 +302,7 @@ const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', 
   await page.click('#soundBtn');
 
   await playMove(page, false, 'mouse');
-  await page.screenshot({ path: `${OUT}/06-battle-desktop.png` });
+  await page.screenshot({ path: `${OUT}/15-battle-desktop.png` });
 
   // 動かしたまま待つと、制限時間で自動的に手がはなれる
   if (await page.evaluate(() => phase === 'idle')) {
