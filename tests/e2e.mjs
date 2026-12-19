@@ -200,6 +200,18 @@ const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', 
   await waitFor(page, () => document.querySelectorAll('#tabBody .stage').length > 0, 5000);
 
   check(await page.evaluate(() => KArt.FILES.length === 42 && KArt.FILES.every((n) => KArt.img(n))), 'all 42 pixel-art images load under the Pages subpath');
+  // 模様と縁取りも含めた絵全体で、色相に頼らず区別できる明るさの差を保つ。
+  const luma = await page.evaluate(() => E.BASE.map((t) => {
+    const { data } = pic(KArt.drop(t), 32, 32).getContext('2d').getImageData(0, 0, 32, 32);
+    let sum = 0, pixels = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (!data[i + 3]) continue;
+      sum += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+      pixels++;
+    }
+    return sum / pixels;
+  }).sort((a, b) => a - b));
+  check(luma.every((v, i) => !i || v - luma[i - 1] >= 10), 'six drop sprites differ by at least 10/255 in mean luma');
   check(await page.evaluate(() => document.getElementById('titleImg').naturalWidth === 192 && document.getElementById('titleImg').alt === 'きらめきドロップ'), 'menu shows the title picture with alt text');
   check(await page.evaluate(() => document.querySelectorAll('#tabs .tab').length === 3), 'menu has battle, puzzle and daily tabs');
   check(await page.evaluate(() => document.querySelectorAll('#tabBody .stage').length === STAGES.length && STAGES.length === 12), 'battle tab lists all 12 stages');
@@ -258,6 +270,27 @@ const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', 
   check(await page.evaluate(() => mode === 'puzzle' && phase === 'idle' && P.p.id === 'p1' && document.querySelectorAll('#panel .goals li').length === 1), 'first puzzle starts with its goal panel');
   await settle(page);
   await page.screenshot({ path: `${OUT}/06-puzzle-mobile.png` });
+
+  // 1問目の水を右隣の闇との境目まで動かし、両方の絵の中央を横切る画素列を比較する。
+  const [water, dark] = await centers(page, [[1, 2], [1, 3]]);
+  const dropPixels = () => page.evaluate(async () => {
+    await new Promise(requestAnimationFrame);
+    const sz = size * dpr;
+    return g.getImageData(Math.round(2 * sz), Math.round(1.5 * sz), Math.round(2 * sz), 1).data.join();
+  });
+  const atRest = await dropPixels();
+  await page.touchscreen.touchStart(water.x, water.y);
+  await page.touchscreen.touchMove((water.x + dark.x) / 2, water.y);
+  check(await dropPixels() === atRest, 'held drop keeps its colors and does not cover its neighbor at the boundary');
+  check(await page.evaluate(() => {
+    const badge = document.querySelector('#tools .held');
+    const rect = badge?.getBoundingClientRect();
+    return rect?.height > 0 && rect.bottom <= cv.getBoundingClientRect().top && badge.querySelector('canvas') && badge.textContent.includes('水');
+  }), 'the held drop and its name are visible above the board');
+  await page.screenshot({ path: `${OUT}/06-holding-mobile.png` });
+  await page.touchscreen.touchEnd();
+  check(await page.evaluate(() => phase === 'idle' && getComputedStyle(document.getElementById('pRetry')).visibility === 'visible'), 'releasing without a swap restores the controls without using the move');
+
   await dragPath(page, cellsOf(4, 0, 'uuuu'), true);
   check(await waitFor(page, () => !document.getElementById('result').hidden, 12000), 'puzzle result is shown');
   check(await page.evaluate(() => /クリア/.test(document.querySelector('#result .headline').textContent) && P.met.every(Boolean)), 'the solution clears the puzzle');
