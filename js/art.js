@@ -15,12 +15,12 @@
   ];
 
   const T = {
-    fire: { name: '炎', c1: '#ffb07a', c2: '#e0402a', c3: '#7a1420' },
-    water: { name: '水', c1: '#9fe2ff', c2: '#2a78e0', c3: '#173a7a' },
-    wood: { name: '葉', c1: '#b8f58c', c2: '#2fa040', c3: '#165024' },
-    light: { name: '光', c1: '#fff3a0', c2: '#f0a820', c3: '#8a4a10' },
-    dark: { name: '闇', c1: '#e0b8ff', c2: '#7a3ad0', c3: '#34186a' },
-    heart: { name: '花', c1: '#ffd2e8', c2: '#ec4a98', c3: '#7a1a4a' },
+    fire: { name: '炎', c1: '#ffb988', c2: '#ff301e', c3: '#920b22' },
+    water: { name: '水', c1: '#a2edff', c2: '#04a3ff', c3: '#0946c9' },
+    wood: { name: '葉', c1: '#a4ffb3', c2: '#0ac569', c3: '#047849' },
+    light: { name: '光', c1: '#ffff74', c2: '#ffe506', c3: '#a86000' },
+    dark: { name: '闇', c1: '#cb94ff', c2: '#a34aff', c3: '#4a0597' },
+    heart: { name: '花', c1: '#ffd5ee', c2: '#f872bc', c3: '#ce1b78' },
     jam: { name: 'くもり', c1: '#d8dae4', c2: '#7a7e90', c3: '#363848' }
   };
 

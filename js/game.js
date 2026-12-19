@@ -191,6 +191,21 @@ function drawOrb(o, x, y, s, alpha) {
   }
   g.globalAlpha = 1;
 }
+function drawHeld(sz, dot) {
+  // 指がマスの境目やくさりの上にあっても、離したときに置かれるマスを示す。
+  const x = held.c * sz, y = held.r * sz;
+  for (const i of [0, 1]) for (const j of [0, 1]) {
+    const cx = Math.round(x + i * sz), cy = Math.round(y + j * sz);
+    const dx = i ? -dot : dot, dy = j ? -dot : dot;
+    g.fillStyle = '#1a0d38';
+    g.fillRect(cx, cy, 5 * dx, 2 * dy);
+    g.fillRect(cx, cy, 2 * dx, 5 * dy);
+    g.fillStyle = '#fff';
+    g.fillRect(cx, cy, 4 * dx, dy);
+    g.fillRect(cx, cy, dx, 4 * dy);
+  }
+  drawOrb(held.orb, x, y, sz, 1);
+}
 function frame(now) {
   const dt = Math.min(0.05, (now - lastFrame) / 1000);
   lastFrame = now;
@@ -213,19 +228,20 @@ function frame(now) {
     const o = board[r] && board[r][c];
     if (!o) continue;
     if (o.dy < 0) { o.vy += size * 40 * dt; o.dy = Math.min(0, o.dy + o.vy * dt); } else { o.dy = 0; o.vy = 0; }
-    o.ox *= Math.pow(0.0005, dt); o.oy *= Math.pow(0.0005, dt);
+    const decay = Math.pow(0.0005, dt * (o.chain ? 1 : 3));
+    o.ox *= decay; o.oy *= decay;
     if (Math.abs(o.ox) < 0.3) o.ox = 0;
     if (Math.abs(o.oy) < 0.3) o.oy = 0;
     if (o.flash > 0) o.flash = Math.max(0, o.flash - dt * 2);
-    if (held && held.orb === o) { drawOrb(o, c * sz, r * sz, sz, 0.3); continue; }
+    if (held && held.orb === o) continue;
     let sc = 1, al = 1;
     if (o.pop > 0) { o.pop = Math.min(1, o.pop + dt * 5); sc = 1 + o.pop * 0.35; al = 1 - o.pop; }
     const x = (c * size + o.ox) * dpr, y = (r * size + o.dy + o.oy) * dpr;
     if (y + sz < 0) continue;
     drawOrb(o, x + sz * (1 - sc) / 2, y + sz * (1 - sc) / 2, sz * sc, al);
   }
-  if (held) { const s2 = sz * 1.18; drawOrb(held.orb, held.x * dpr - s2 / 2, held.y * dpr - s2 / 2, s2, 0.95); }
   const dot = Math.max(2, Math.round(sz / 16));
+  if (held) drawHeld(sz, dot);
   particles = particles.filter((p) => (p.life -= dt) > 0);
   particles.forEach((p) => {
     p.vy += size * 10 * dt; p.x += p.vx * dt; p.y += p.vy * dt;
@@ -261,7 +277,13 @@ cv.addEventListener('pointerdown', (e) => {
     showHint('くさりドロップは動かせません', 1600);
     return;
   }
-  held = { c, r, orb: o, x: p.x, y: p.y };
+  const badge = document.createElement('div');
+  badge.className = 'held px';
+  badge.style.color = T[o.t].c1;
+  badge.append(pic(KArt.drop(o.t), 32, 32), `${NAMES[o.t]}ドロップ`);
+  if (o.bomb) badge.append(`（爆弾 ${o.bomb}）`);
+  tools.prepend(badge);
+  held = { c, r, orb: o, badge };
   moved = false;
   phase = 'drag';
   $('#hint').hidden = true;
@@ -272,8 +294,6 @@ cv.addEventListener('pointermove', (e) => {
   if (phase !== 'drag' || !held) return;
   e.preventDefault();
   const p = local(e);
-  held.x = p.x;
-  held.y = p.y;
   const fc = p.x / size - 0.5, fr = p.y / size - 0.5, tc = Math.round(fc), tr = Math.round(fr);
   if (Math.abs(fc - tc) > 0.38 || Math.abs(fr - tr) > 0.38) return;
   let guard = 0;
@@ -283,8 +303,9 @@ cv.addEventListener('pointermove', (e) => {
     if (!other || other.chain) break;
     board[nr][nc] = held.orb;
     board[held.r][held.c] = other;
-    other.ox = (nc - held.c) * size;
-    other.oy = (nr - held.r) * size;
+    // 入れ替わった側の模様が、つかんだドロップの下に隠れない距離から滑らせる。
+    other.ox = (nc - held.c) * size * 0.35;
+    other.oy = (nr - held.r) * size * 0.35;
     held.c = nc;
     held.r = nr;
     SE.swap();
@@ -304,6 +325,7 @@ function moveSeconds() {
 }
 function endDrag() {
   if (phase !== 'drag') return;
+  held.badge.remove();
   held = null;
   $('#timer i').style.width = '100%';
   if (!moved) { phase = 'idle'; return; }
