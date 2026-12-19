@@ -39,7 +39,10 @@ function applyMute() {
   b.setAttribute('aria-pressed', String(!save.muted));
   KAudio.setMuted(save.muted);
 }
-document.addEventListener('pointerdown', () => audio(), { capture: true });
+// スマホでは指をはなしたときに音の再生が許可されるので、押したときとはなしたときの両方で音を準備・再開する。
+for (const type of ['pointerdown', 'pointerup', 'touchend', 'keydown']) {
+  document.addEventListener(type, () => audio(), { capture: true, passive: true });
+}
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { KAudio.suspend(); if (phase === 'drag') endDrag(); } else KAudio.resume();
 });

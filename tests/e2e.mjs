@@ -9,7 +9,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PREFIX = '/kirameki-drop/';
 const OUT = path.join(ROOT, 'artifacts');
 fs.mkdirSync(OUT, { recursive: true });
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.mp3': 'audio/mpeg' };
 
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(req.url.split('?')[0]);
@@ -136,9 +136,9 @@ async function playMove(page, touch, label) {
 const openStages = (page) => page.evaluate(() => [...document.querySelectorAll('#tabBody .stage')].filter((b) => !b.disabled).length);
 const settle = (page) => waitFor(page, () => board.every((row) => row.every((o) => !o || Math.abs(o.dy) < 0.5)), 5000);
 
-const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
+const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required', '--mute-audio'] });
 
-/* ---------- BGM（ループと曲の切り替え） ---------- */
+/* ---------- BGM（合成曲のループと曲の切り替え） ---------- */
 {
   const page = await browser.newPage();
   watch(page, 'music');
@@ -146,6 +146,8 @@ const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', 
   await page.waitForSelector('#tabBody .stage');
   const levels = await page.evaluate(async () => {
     const { state: AU, SONGS, setup, setMusic, schedule } = KAudio;
+    // 音源の曲を読み込めなかったときに鳴らす合成曲も含めて確かめる。
+    AU.buffer = null;
     const modes = ['menu', 'battle', 'boss', 'puzzle', 'daily'];
     const rate = 44100, seconds = 4;
     const ctx = new OfflineAudioContext(2, rate * seconds * modes.length, rate);
@@ -190,6 +192,89 @@ const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', 
   await page.close();
 }
 
+/* ---------- プレイ中の曲（音源の読み込み・ループの境目・同じ曲を重ねないこと・切り替え） ---------- */
+{
+  const page = await browser.newPage();
+  watch(page, 'track');
+  await page.goto(BASE);
+  await page.waitForSelector('#tabBody .stage');
+  const r = await page.evaluate(async () => {
+    const { state: AU, TRACK, setup, setMusic, preload } = KAudio;
+    const loop = TRACK.end - TRACK.start;
+    // 48kHz の音源を 44.1kHz に変換して鳴らしても、周期が曲の長さとちょうど同じになること。
+    const rate = 44100;
+    const ctx = new OfflineAudioContext(2, Math.round(rate * (loop + 3)), rate);
+    setup(ctx, ctx.destination);
+    const buffer = await preload();
+    if (!buffer) return { decoded: false };
+    const starts = [];
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) { if (this.buffer === buffer) starts.push(args); return start.apply(this, args); };
+    for (const mode of ['battle', 'battle', 'puzzle', 'daily']) setMusic(mode);
+    AudioBufferSourceNode.prototype.start = start;
+    const kept = starts.length === 1 && AU.key === 'file' && AU.src.loop && AU.src.loopStart === TRACK.start && AU.src.loopEnd === TRACK.end;
+    const out = await ctx.startRendering();
+    const L = Math.round(loop * rate), win = rate / 10;
+    let peak = 0, minRms = Infinity, maxErr = 0, ref = 0, seam = 0, typical = 0;
+    for (let ch = 0; ch < 2; ch++) {
+      const y = out.getChannelData(ch);
+      for (let s = win; s + win <= y.length; s += win) {
+        let e = 0;
+        for (let j = s; j < s + win; j++) { peak = Math.max(peak, Math.abs(y[j])); e += y[j] ** 2; }
+        minRms = Math.min(minRms, Math.sqrt(e / win));
+      }
+      // 2周目の頭は1周目の頭と同じ音になる。
+      for (let j = rate; j < rate * 2.5; j++) { maxErr = Math.max(maxErr, Math.abs(y[j + L] - y[j])); ref = Math.max(ref, Math.abs(y[j])); }
+      // 境目の前後で、曲中の普段の発音より大きな段差がないこと。
+      for (let j = L - 2000; j < L + 2000; j++) seam = Math.max(seam, Math.abs(y[j + 1] - y[j]));
+      for (let j = rate; j < rate * 30; j++) typical = Math.max(typical, Math.abs(y[j + 1] - y[j]));
+    }
+    return { decoded: true, duration: buffer.duration, kept, peak, minRms, maxErr, ref, seam, typical };
+  });
+  check(r.decoded && r.duration > 103.3, `play track decodes (${r.duration?.toFixed(3)} s)`);
+  if (r.decoded) {
+    check(r.kept, 'battle, puzzle and daily keep one looping source of the play track instead of restarting it');
+    check(r.peak < 1 && r.minRms > 0.001, `play track: no clipping or silent 100 ms windows over a full loop (peak ${r.peak.toFixed(3)}, min RMS ${r.minRms.toFixed(4)})`);
+    check(r.maxErr < 1e-3 * r.ref, `second loop repeats the first sample for sample (max diff ${r.maxErr.toExponential(1)})`);
+    check(r.seam <= r.typical, `no step at the loop boundary (${r.seam.toFixed(3)} vs ${r.typical.toFixed(3)} in the song)`);
+  }
+  const sw = await page.evaluate(() => {
+    const { state: AU, setup, setMusic } = KAudio;
+    const ctx = new OfflineAudioContext(2, 44100, 44100);
+    setup(ctx, ctx.destination);
+    let started = 0, stopped = 0;
+    const { start, stop } = AudioBufferSourceNode.prototype;
+    AudioBufferSourceNode.prototype.start = function (...a) { if (this.buffer === AU.buffer) started++; return start.apply(this, a); };
+    AudioBufferSourceNode.prototype.stop = function (...a) { if (this.buffer === AU.buffer) stopped++; return stop.apply(this, a); };
+    const keys = ['battle', 'boss', 'battle', 'menu', 'daily', 'daily', 'puzzle'].map((m) => { setMusic(m); return AU.key; });
+    Object.assign(AudioBufferSourceNode.prototype, { start, stop });
+    return { keys: keys.join(), started, stopped };
+  });
+  check(sw.keys === 'file,boss,file,menu,file,file,file' && sw.started === 3 && sw.stopped === 2,
+    `menu and boss switch to their own songs and back without stacking the play track (${sw.keys}; started ${sw.started}, stopped ${sw.stopped})`);
+  await page.close();
+}
+
+// 音源を読み込めなくても、合成曲で遊べること。
+{
+  const page = await browser.newPage();
+  const pageErrors = [];
+  page.on('pageerror', (e) => pageErrors.push(e.message));
+  await page.setRequestInterception(true);
+  page.on('request', (req) => (req.url().endsWith('.mp3') ? req.abort() : req.continue()));
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+  await page.goto(BASE, { waitUntil: 'load' });
+  await page.waitForSelector('#tabBody .stage');
+  await page.tap('#tabBody .stage');
+  await sleep(300);
+  await page.tap('#go');
+  check(await waitFor(page, () => KAudio.state.failed === true, 5000), 'a failed track download is noticed');
+  check(await page.evaluate(() => phase === 'idle' && KAudio.state.key === 'battle' && !KAudio.state.src), 'without the track, the battle plays the synthesized song');
+  await playMove(page, true, 'no track');
+  check(pageErrors.length === 0, `no script errors when the track cannot load${pageErrors.length ? ': ' + pageErrors.join(' / ') : ''}`);
+  await page.close();
+}
+
 /* ---------- スマホ縦（タッチ） ---------- */
 {
   const page = await browser.newPage();
@@ -229,6 +314,19 @@ const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', 
   await page.tap('#go');
   await sleep(300);
   check(await page.evaluate(() => phase === 'idle' && mode === 'battle' && !document.getElementById('hint').hidden), 'battle starts with the first-move hint');
+  check(await waitFor(page, () => KAudio.state.key === 'file' && KAudio.state.ctx.state === 'running', 8000), 'battle plays the play track after the first taps');
+  // 画面を離れると止まり、もどると同じ曲が続きから鳴る（頭から重ねない）。
+  await page.evaluate(() => { window.__src = KAudio.state.src; });
+  const setHidden = (hidden) => page.evaluate((h) => {
+    if (h) Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    else delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+  await setHidden(true);
+  check(await waitFor(page, () => KAudio.state.ctx.state === 'suspended', 3000), 'leaving the page pauses the music');
+  await setHidden(false);
+  check(await waitFor(page, () => KAudio.state.ctx.state === 'running', 3000) && await page.evaluate(() => KAudio.state.src === window.__src),
+    'coming back resumes the same track without restarting it');
   check(await page.evaluate(() => document.querySelectorAll('#tools .tool').length === S.assists.length && S.assists.length >= 1), 'assist buttons replace the team row');
 
   await playMove(page, true, 'touch');

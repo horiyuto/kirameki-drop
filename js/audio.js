@@ -1,8 +1,12 @@
-/* きらめきドロップ - Web Audio で作る効果音とBGM（外部の音素材は使わない） */
+/* きらめきドロップ - 効果音とBGM。効果音とメニュー・ボスなどの曲は Web Audio で合成し、
+   プレイ中の曲は tools/bgm で合成・ミックスした音源（assets/bgm-kirameki.mp3）を鳴らす。 */
 (function (root) {
   'use strict';
 
-  const AU = { ctx: null, muted: false, mode: 'menu' };
+  const AU = { ctx: null, muted: false, mode: 'menu', key: null };
+  // プレイ中の曲。ファイルの前後0.5秒は曲の終わりと頭の折り返しなので、その内側をループする。
+  // 読み込めないあいだや失敗したときは、モードごとの合成曲（SONGS）を代わりに鳴らす。
+  const TRACK = { url: 'assets/bgm-kirameki.mp3', start: 0.5, end: 102.9, gain: 1.2, modes: ['battle', 'puzzle', 'daily'] };
   const mtof = function (m) { return 440 * Math.pow(2, (m - 69) / 12); };
 
   function init() {
@@ -17,14 +21,22 @@
       setup(c, master);
       setMusic(AU.mode);
       setInterval(() => { if (c.state === 'running') schedule(); }, 60);
+      preload();
     }
-    if (AU.ctx.state === 'suspended' && !document.hidden) AU.ctx.resume();
+    // iOS では着信などのあとに 'interrupted' になるので、running 以外は再開を試す。
+    if (AU.ctx.state !== 'running' && AU.ctx.state !== 'closed' && !document.hidden) {
+      const p = AU.ctx.resume();
+      if (p && p.catch) p.catch(function () {});
+    }
     return AU.ctx;
   }
 
   function setup(c, master) {
     AU.ctx = c;
     AU.master = master;
+    AU.track = null;
+    AU.key = null;
+    AU.src = null;
     AU.sfx = c.createGain();
     AU.sfx.gain.value = 0.8;
     AU.sfx.connect(master);
@@ -353,7 +365,9 @@
   }
 
   function schedule(until = AU.ctx.currentTime + 0.35) {
-    const song = SONGS[AU.mode], now = AU.ctx.currentTime;
+    const song = SONGS[AU.key];
+    if (!song) return;   // 音源の曲を鳴らしているあいだは何もしない
+    const now = AU.ctx.currentTime;
     const st = 60 / song.bpm / (song.steps ? 4 : 2);
     const length = (song.steps || song.mel).length;
     if (AU.next < now) AU.next = now + 0.02;
@@ -369,11 +383,38 @@
   function setMusic(mode) {
     if (AU.mode === mode && AU.track) return;
     AU.mode = mode;
-    const c = AU.ctx;
-    if (!c) return;
+    if (AU.ctx) play(mode, 0.05);
+  }
+
+  // 同じ曲のままならそのまま流し続ける（リトライやモード移動で頭から重ねて鳴らさない）。
+  function play(mode, fadeIn) {
+    const c = AU.ctx, file = AU.buffer && TRACK.modes.indexOf(mode) >= 0, key = file ? 'file' : mode;
+    if (AU.key === key && AU.track) return;
+    const t = c.currentTime;
     // 先読み済みの旧曲だけをフェードし、残響は切らない。
-    if (AU.track) AU.track.gain.setTargetAtTime(0, c.currentTime, 0.04);
+    if (AU.track) {
+      const g = AU.track.gain;
+      g.cancelScheduledValues(t);
+      g.setValueAtTime(g.value, t);
+      g.setTargetAtTime(0, t, AU.src ? 0.12 : 0.04);
+    }
+    if (AU.src) AU.src.stop(t + 0.8);
+    AU.src = null;
+    AU.key = key;
     AU.track = c.createGain();
+    if (file) {
+      const src = c.createBufferSource();
+      src.buffer = AU.buffer;
+      src.loop = true;
+      src.loopStart = TRACK.start;
+      src.loopEnd = TRACK.end;
+      AU.track.gain.setValueAtTime(0, t);
+      AU.track.gain.linearRampToValueAtTime(TRACK.gain, t + fadeIn);
+      src.connect(AU.track).connect(AU.music);
+      src.start(t, TRACK.start);
+      AU.src = src;
+      return;
+    }
     AU.track.connect(SONGS[mode].steps ? AU.mix : AU.music);
     function pan(p) {
       const node = c.createStereoPanner();
@@ -383,17 +424,56 @@
     }
     AU.outputs = { lead: pan(0.15), arp: pan(-0.3), bass: pan(0), pad: AU.track };
     AU.step = 0;
-    AU.next = c.currentTime + 0.04;
+    AU.next = t + 0.04;
     schedule();
+  }
+
+  // 音を出す設定なら、プレイ中の曲を読み込んでおく（file:// で開いたときは合成曲のまま）。
+  function preload() {
+    if (!AU.file && !AU.muted && root.fetch && !(root.location && root.location.protocol === 'file:')) {
+      AU.file = root.fetch(TRACK.url).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.arrayBuffer();
+      });
+      AU.file.catch(function () { AU.failed = true; });
+    }
+    return AU.ctx ? decode(AU.ctx) : Promise.resolve(null);
+  }
+
+  function decode(c) {
+    if (!AU.file) return Promise.resolve(null);
+    if (AU.decoded && AU.decodedFor === c) return AU.decoded;
+    AU.decodedFor = c;
+    AU.decoded = AU.file.then(function (data) {
+      return new Promise(function (ok, fail) {
+        // 古い Safari はコールバック形式だけに対応している。
+        const p = c.decodeAudioData(data.slice(0), ok, fail);
+        if (p && p.catch) p.catch(fail);
+      });
+    }).then(function (buffer) {
+      AU.buffer = buffer;
+      // 読み込みが遅れてプレイ中なら、合成曲から音源の曲へゆっくり切り替える。
+      if (AU.ctx === c && AU.track && TRACK.modes.indexOf(AU.mode) >= 0) play(AU.mode, 1.2);
+      return buffer;
+    }, function () {
+      AU.failed = true;
+      return null;
+    });
+    return AU.decoded;
   }
 
   function setMuted(m) {
     AU.muted = !!m;
     if (AU.master) AU.master.gain.setTargetAtTime(AU.muted ? 0 : 0.9, AU.ctx.currentTime, 0.03);
+    if (!AU.muted) preload();
   }
 
   function suspend() { if (AU.ctx) AU.ctx.suspend(); }
-  function resume() { if (AU.ctx) AU.ctx.resume(); }
+  function resume() {
+    if (!AU.ctx) return;
+    const p = AU.ctx.resume();
+    if (p && p.catch) p.catch(function () {});
+  }
 
-  root.KAudio = { init, setup, SE, SONGS, setMusic, schedule, setMuted, suspend, resume, state: AU };
+  root.KAudio = { init, setup, SE, SONGS, TRACK, setMusic, schedule, setMuted, suspend, resume, preload, state: AU };
 })(typeof self !== 'undefined' ? self : this);
